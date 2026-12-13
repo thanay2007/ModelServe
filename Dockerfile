@@ -2,9 +2,9 @@ ARG RUNTIME=cpu
 FROM ghcr.io/astral-sh/uv:0.10.11 AS uv
 FROM python:3.12-slim-bookworm AS cpu
 FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04 AS gpu
-RUN apt-get update && apt-get install -y --no-install-recommends python3 libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3 libgomp1 libseccomp2 ca-certificates && rm -rf /var/lib/apt/lists/*
 FROM cpu AS cpu-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libseccomp2 && rm -rf /var/lib/apt/lists/*
 FROM gpu AS gpu-runtime
 FROM ${RUNTIME}-runtime AS server
 ARG RUNTIME=cpu

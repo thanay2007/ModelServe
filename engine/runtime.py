@@ -6,6 +6,7 @@ import json
 import math
 import multiprocessing as mp
 import os
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -18,7 +19,10 @@ import onnxruntime as ort
 import psutil
 
 THREADS = int(os.getenv("ORT_THREADS", "1"))
-PROVIDER = os.getenv("PROVIDER", "CPU")
+DEVICE = int(os.getenv("CUDA_DEVICE", "0"))
+PROVIDER = os.getenv("PROVIDER", "CPU").upper()
+if PROVIDER == "CUDA" and "CUDAExecutionProvider" not in ort.get_available_providers():
+    PROVIDER = "CPU"
 MIB = 1024**2
 OPS = set(
     "Add Sub Mul Div MatMul Gemm Conv Relu Sigmoid Tanh Softmax MaxPool AveragePool GlobalAveragePool Flatten Reshape BatchNormalization Identity Transpose Squeeze Unsqueeze Constant Concat Clip".split()
@@ -29,8 +33,8 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def load(data, trusted=True):
-    before = psutil.Process().memory_info().rss
+def load(data, trusted=True, provider=PROVIDER):
+    before = psutil.Process().memory_info().rss if trusted else 0
     start = time.perf_counter()
     graph = onnx.load_model_from_string(data)
     g = graph.graph
@@ -49,12 +53,13 @@ def load(data, trusted=True):
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     providers = ["CPUExecutionProvider"]
     quantized = any(n.op_type == "DynamicQuantizeLinear" for n in g.node)
-    if PROVIDER == "CUDA" and trusted and not quantized:
+    if provider == "CUDA" and trusted and not quantized:
         options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
         providers = ["CUDAExecutionProvider"]
         if providers[0] not in ort.get_available_providers():
             raise ValueError("CUDA unavailable. Install GPU dependencies or select CPU.")
-    session = ort.InferenceSession(data, options, providers=providers)
+    provider_options = [{"device_id": str(DEVICE)}] if providers[0] == "CUDAExecutionProvider" else [{}]
+    session = ort.InferenceSession(data, options, providers=providers, provider_options=provider_options)
     session.disable_fallback()
     if session.get_providers()[0] != providers[0]:
         raise ValueError("Requested execution provider unavailable")
@@ -107,7 +112,7 @@ def load(data, trusted=True):
         threads=THREADS,
         load_ms=1000 * (loaded - start),
         warm_ms=1000 * (time.perf_counter() - loaded),
-        rss_delta=max(0, psutil.Process().memory_info().rss - before),
+        rss_delta=max(0, psutil.Process().memory_info().rss - before) if trusted else 0,
         nodes=len(g.node),
         parameters=sum(math.prod(t.dims) for t in g.initializer),
     )
@@ -116,11 +121,28 @@ def load(data, trusted=True):
 
 def child(conn, data):
     try:
+        # The upload worker only needs its pipe and embedded graph.
+        for key in list(os.environ):
+            if key.upper() not in {
+                "SYSTEMROOT",
+                "WINDIR",
+                "TEMP",
+                "TMP",
+                "PATH",
+                "LANG",
+                "LD_LIBRARY_PATH",
+            }:
+                del os.environ[key]
         if os.name == "posix":
             import resource
 
             limit = psutil.Process().memory_info().vms + 768 * MIB
             resource.setrlimit(resource.RLIMIT_AS, (limit, limit))  # type: ignore[attr-defined]
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # type: ignore[attr-defined]
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))  # type: ignore[attr-defined]
+            if sys.platform == "linux":
+                load(Path("models/iris.onnx").read_bytes(), provider="CPU")
+                restrict_upload()
         session, info = load(data, False)
         conn.send_bytes(json.dumps(info).encode())
         while True:
@@ -178,10 +200,41 @@ class Isolated:
         self.proc.join(timeout=1)
 
 
+def restrict_upload():
+    """Deny filesystem and network access after imports using Linux seccomp."""
+    import ctypes
+    import errno
+
+    lib = ctypes.CDLL("libseccomp.so.2")
+    lib.seccomp_init.restype = ctypes.c_void_p
+    context = ctypes.c_void_p(lib.seccomp_init(0x7FFF0000))  # SCMP_ACT_ALLOW
+    if not context:
+        raise RuntimeError("Could not initialize upload isolation")
+    try:
+        blocked = (
+            "socket socketpair connect bind listen accept accept4 execve execveat ptrace "
+            "process_vm_readv process_vm_writev open openat openat2 creat unlink unlinkat "
+            "rename renameat renameat2 link linkat symlink symlinkat truncate mkdir mkdirat "
+            "rmdir chmod fchmodat mount io_uring_setup"
+        )
+        for name in blocked.split():
+            number = lib.seccomp_syscall_resolve_name(name.encode())
+            if number >= 0 and lib.seccomp_rule_add(context, 0x00050000 | errno.EPERM, number, 0):
+                raise RuntimeError("Could not configure upload isolation")
+        if lib.seccomp_attr_set(context, 4, 1) or lib.seccomp_load(context):  # TSYNC
+            raise RuntimeError("Could not apply upload isolation")
+    finally:
+        lib.seccomp_release(context)
+
+
 def inspect(data, trusted=False):
     if trusted:
         return load(data)[1]
+    start = time.perf_counter()
     worker = Isolated(data)
+    worker.info["load_ms"] = max(
+        worker.info["load_ms"], 1000 * (time.perf_counter() - start) - worker.info["warm_ms"]
+    )
     worker.close()
     return worker.info
 
@@ -194,6 +247,8 @@ def read_model(model):
 
 
 def session_key(m):
+    if m.get("provider") == "CUDA":
+        return f"cuda:{DEVICE}:" + m["checksum"]
     return m["checksum"] if m.get("trusted") else "isolated:" + m["checksum"]
 
 
@@ -231,7 +286,8 @@ class Sessions:
                         raise MemoryError("No room for another resident session")
                     self.remove(idle)
                 data = read_model(m)
-                self.entries[key] = [load(data)[0] if m.get("trusted") else Isolated(data), 0, size]
+                session = load(data, provider=m["provider"])[0] if m.get("trusted") else Isolated(data)
+                self.entries[key] = [session, 0, size]
             self.entries.move_to_end(key)
             entry = self.entries[key]
             entry[1] += 1

@@ -91,6 +91,10 @@ export function Overview({ data: d, models }: { data: Row; models: Model[] }) {
               "Busy workers": d.busy + " / " + d.workers.length,
               "In queue": d.queue,
               "Loaded sessions": d.loaded.length,
+              "Rolling execution error":
+                d.prediction_mae_ms == null
+                  ? "—"
+                  : fmt(d.prediction_mae_ms, 4) + " ms",
             }}
           />
         </Panel>
@@ -295,7 +299,7 @@ export function Scheduler({ data: d, admin }: { data: Row; admin: boolean }) {
               const cfg = Object.fromEntries(
                 Array.from(new FormData(e.currentTarget), ([k, v]) => [
                   k,
-                  k === "policy" ? v : +v,
+                  ["policy", "placement", "overload"].includes(k) ? v : +v,
                 ]),
               );
               run(async () => {
@@ -315,6 +319,21 @@ export function Scheduler({ data: d, admin }: { data: Row; admin: boolean }) {
               </select>
             </label>
             <div className="formgrid">
+              <label>
+                Execution provider
+                <select name="placement" defaultValue={c.placement}>
+                  <option value="preferred">Model default</option>
+                  <option value="cpu">CPU only</option>
+                  <option value="auto">Compare available providers</option>
+                </select>
+              </label>
+              <label>
+                When no estimate meets the deadline
+                <select name="overload" defaultValue={c.overload}>
+                  <option value="best_effort">Dispatch immediately</option>
+                  <option value="reject">Reject request</option>
+                </select>
+              </label>
               {Object.entries({
                 batch: "Max batch size",
                 delay_ms: "Max wait (ms)",
@@ -323,6 +342,12 @@ export function Scheduler({ data: d, admin }: { data: Row; admin: boolean }) {
                 budget_ms: "Default budget (ms)",
                 workers: "Workers",
                 memory_mb: "Session budget (MB)",
+                fairness_streak: "Consecutive batches per tenant",
+                cache_entries: "Prediction cache limit",
+                cache_ttl: "Cache lifetime (seconds)",
+                ...(d.hardware.provider === "CUDA"
+                  ? { gpu_slots: "Concurrent GPU batches" }
+                  : {}),
               }).map(([k, v]) => (
                 <label key={k}>
                   {v}
@@ -331,7 +356,7 @@ export function Scheduler({ data: d, admin }: { data: Row; admin: boolean }) {
                     name={k}
                     type="number"
                     step={k === "delay_ms" ? 0.1 : 1}
-                    min={k === "delay_ms" ? 0 : 1}
+                    min={k === "delay_ms" || k.startsWith("cache_") ? 0 : 1}
                     defaultValue={c[k]}
                   />
                 </label>
@@ -396,7 +421,13 @@ export function Scheduler({ data: d, admin }: { data: Row; admin: boolean }) {
                   Model: selected.variant,
                   Selection: selected.preference,
                   Worker: selected.worker + " · " + selected.provider,
-                  "Feasible sizes": selected.feasible,
+                  "Requested model": selected.requested_model,
+                  "Feasible configurations": selected.feasible,
+                  "Idle workers": selected.idle_workers,
+                  "Validation accuracy":
+                    selected.quality == null
+                      ? "—"
+                      : fmt(selected.quality * 100) + "%",
                   "Estimated execution": fmt(selected.predicted_ms, 5) + " ms",
                   "Actual execution": fmt(selected.execution_ms, 5) + " ms",
                   "Deadline slack": fmt(selected.slack_ms) + " ms",

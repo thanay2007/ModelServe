@@ -11,7 +11,7 @@ import onnxruntime as ort
 import psutil
 
 from engine.inputs import prepare
-from engine.runtime import MIB, PROVIDER, THREADS, Sessions
+from engine.runtime import MIB, PROVIDER, THREADS, Sessions, DEVICE
 
 
 def hardware():
@@ -25,7 +25,7 @@ def hardware():
             ),
             name,
         )
-    return dict(
+    host = dict(
         cpu=name,
         logical=psutil.cpu_count(),
         physical=psutil.cpu_count(False),
@@ -35,6 +35,21 @@ def hardware():
         runtime=ort.__version__,
         platform=platform.system(),
     )
+    if PROVIDER == "CUDA":
+        import pynvml as nv
+
+        try:
+            nv.nvmlInit()
+            device = nv.nvmlDeviceGetHandleByIndex(DEVICE)
+            host.update(
+                gpu=nv.nvmlDeviceGetName(device),
+                device=DEVICE,
+                gpu_memory=nv.nvmlDeviceGetMemoryInfo(device).total,
+                driver=nv.nvmlSystemGetDriverVersion(),
+            )
+        except nv.NVMLError:
+            host.update(gpu=None, device=DEVICE)
+    return host
 
 
 def profile(models, runs=8, repeats=20):

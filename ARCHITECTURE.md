@@ -41,9 +41,9 @@ flowchart TB
 ## Request lifetime
 
 1. The HTTP middleware records arrival with `perf_counter`. Authentication resolves the principal and applies a fixed-minute quota. Model metadata and token digests are indexed in memory.
-2. Version resolution captures one manifest. Selection stays within a named compatible task group. The optional quality floor discards unknown or insufficient quality. Lowest latency ranks singleton estimates plus a cold-load penalty. The memory preference compares artifact size only.
-3. Preprocessing validates a single sample. The optional exact cache hashes tenant, ID, version, checksum, shape and canonical tensor bytes. Only explicit opt-in requests read or populate the cache. The 128-entry cache expires after 30 seconds.
-4. One list holds bounded pending requests. An event wakes worker coroutines. A dispatch pass builds temporary compatible groups, then selects and removes a batch without yielding. This avoids a queue lock and prevents two workers claiming the same request. Ordering is O(n log n) in the worst case. Limits matter.
+2. Version resolution captures the eligible manifests. The optional quality floor discards unknown or insufficient quality. Dispatch groups requests with the same version, selection preference, candidate set, dtype and input shape or token bucket. It evaluates each eligible variant across supported providers, batch sizes and free slots. Feasibility takes priority over requested quality, latency, memory or throughput ranking. Equal choices favor a slot that last ran that session.
+3. Preprocessing validates a single sample. Exact cache keys include tenant, model, version, provider-specific session, task, labels, shape and canonical tensor bytes. Opt-in caching requires a single candidate with preferred placement. Defaults are 128 entries and 30 seconds. Setting either limit to zero disables caching.
+4. One list holds bounded pending requests. An event wakes the dispatcher. It groups requests, reserves a free worker slot and removes the selected batch without yielding. Each slot handles one batch at a time.
 5. The worker stacks tensors and submits blocking work to a bounded thread pool. Trusted sessions execute inside the process. Uploaded graphs run in spawned processes behind byte streams with a validation timeout, execution timeout and memory checks. The model loader verifies SHA-256 on cold load.
 6. A successful runtime result has exactly one finite output row per request. The worker resolves the matching future by index. It skips cancelled futures without shifting other rows. Postprocessing and delivery remain per caller.
 7. Counters, bounded diagnostic records and recent execution estimates update in memory. The UI receives snapshots each second. A fallback poll covers buffering proxies. Private inference inputs and outputs stay out of diagnostic records.
@@ -56,7 +56,7 @@ flowchart TB
 | `edf` | Earliest deadline, individual execution with aging and fairness |
 | `static` | FIFO within a compatible group, bounded wait and batch cap |
 | `adaptive` | Priority-adjusted deadlines, shorter singleton waits and the largest feasible batch |
-| `ml` | Same constraints, then maximize batch size divided by conservative predicted execution time |
+| `ml` | Same constraints, then maximize batch size divided by estimated setup plus conservative execution time |
 
 After three consecutive leading selections from one tenant, deadline ordering favors a waiting peer. Requests aged 100 ms move ahead of younger requests. Queue quotas also apply to FIFO and static policies. These are best-effort controls. They do not provide strict bandwidth partitions.
 
@@ -72,4 +72,6 @@ The control plane writes users, tokens, models, versions, profiles, predictor me
 
 ## Deliberate limits
 
-Local workers share one execution configuration. Variant choice precedes batch-size optimization. There is no cross-machine placement solver, preemption, distributed queue, token generation or hardware autoscaling. No per-request SQL writes occur on the prediction path. The engine emits OpenTelemetry spans and Prometheus counters, a latency histogram and queue and worker gauges. External trace export is left to deployment integration.
+Slots share a process, session pool and host. Automatic placement compares validated CPU and CUDA configurations. CUDA concurrency defaults to one batch. Session memory and available GPU memory are estimates. Set `overload=reject` for early rejection when every considered placement misses its deadline. The default is best effort. HTTP requests bypass SQL writes during inference.
+
+Model lifecycle events persist independently of the active version. Lab jobs persist their inputs before execution. After a restart the service reruns interrupted experiments from the beginning and marks restored reports. User cancellation ends a benchmark. Completed reports and removal of the pending record share a transaction. Activating a trained predictor persists its version for the next startup.

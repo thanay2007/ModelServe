@@ -90,6 +90,7 @@ export function Benchmarks({
               const f = new FormData(e.currentTarget),
                 body = {
                   ...Object.fromEntries(f),
+                  minimum_quality: f.get("minimum_quality") || null,
                   policies: f.getAll("policies"),
                 };
               run(async () => {
@@ -124,6 +125,34 @@ export function Benchmarks({
                     <option key={s}>{s}</option>
                   ))}
                 </select>
+              </label>
+              <label>
+                Input dataset
+                <select name="dataset">
+                  <option value="sample">Model sample</option>
+                  <option value="digits">Held-out digits</option>
+                  <option value="text lengths">Variable text lengths</option>
+                </select>
+              </label>
+              <label>
+                Variant selection
+                <select name="preference">
+                  <option value="explicit">Selected model</option>
+                  <option value="quality">Highest quality</option>
+                  <option value="fastest">Lowest latency</option>
+                  <option value="auto">Automatic</option>
+                </select>
+              </label>
+              <label>
+                Minimum validation accuracy (0–1)
+                <input
+                  name="minimum_quality"
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.001"
+                  placeholder="Optional"
+                />
               </label>
               {Object.entries({
                 rate: ["Requests / second", 100, 1000],
@@ -250,6 +279,9 @@ export function Benchmarks({
                     mean_queue_ms: "Mean wait (ms)",
                     issue_lag_p95: "Issue lag p95 (ms)",
                     miss_rate: "Miss fraction",
+                    accuracy: "Accuracy on completed predictions",
+                    prediction_mae_ms: "Prediction error (ms)",
+                    mean_scheduling_ms: "Scheduling time (ms)",
                   }).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
@@ -340,7 +372,7 @@ export function Benchmarks({
                     Object.entries(r.batches)
                       .map(([b, count]) => count + " at size " + b)
                       .join(", "),
-                    fmt(r.peak_rss / 1048576),
+                    r.peak_rss == null ? "—" : fmt(r.peak_rss / 1048576),
                     r.max_queue,
                   ])}
                 />
@@ -433,6 +465,28 @@ export function Predictor({
             This stored profile was measured on different hardware or software.
             Live scheduling uses fallback estimates.
           </p>
+        )}
+        {d.training_error && <p className="warning">{d.training_error}</p>}
+        {admin && d.versions.length > 0 && (
+          <label>
+            Activate a trained predictor
+            <select
+              value={d.version}
+              disabled={busy || d.training}
+              onChange={(e) => {
+                const version = e.target.value;
+                run(
+                  () =>
+                    api("predictor/versions/" + version + "/activate", "POST"),
+                  "Predictor activated",
+                );
+              }}
+            >
+              {d.versions.map((v: string) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </label>
         )}
         <Stats
           items={[

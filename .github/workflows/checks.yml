@@ -15,6 +15,16 @@ jobs:
       - run: .venv/bin/mypy engine ml backend/app benchmarks observability
       - run: .venv/bin/alembic upgrade head
       - run: .venv/bin/python -m pytest -q
+      - run: uv sync --frozen --extra cpu --extra load
+      - name: Check client upload and HTTP load
+        run: |
+          export MODEL_DATA=$(mktemp -d)
+          .venv/bin/uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 12 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/ready
+          .venv/bin/python -m sdk.examples.upload
+          LOCUST_BUDGET_MS=2000 .venv/bin/locust -f benchmarks/locustfile.py --headless -u 4 -r 4 -t 10s -H http://127.0.0.1:8000 --only-summary
   console:
     # Playwright 1.56 supports Ubuntu 24.04 for Chromium installation.
     runs-on: ubuntu-24.04

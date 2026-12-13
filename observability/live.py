@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 from collections import Counter, deque
 from time import perf_counter, time
 
@@ -8,10 +9,13 @@ import numpy as np
 import psutil
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from prometheus_client import Counter as Metric
 from prometheus_client import Gauge, Histogram
 
 from ml.profiling import hardware
+from engine.runtime import DEVICE
 
 requests = Metric("inference_requests", "Inference outcomes", ["status"])
 latency = Histogram(
@@ -22,6 +26,8 @@ latency = Histogram(
 depth = Gauge("inference_queue", "Pending requests")
 busy = Gauge("inference_workers_busy", "Workers in use")
 provider = TracerProvider()
+if os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
 trace.set_tracer_provider(provider)
 log = logging.getLogger("uvicorn.error")
 
@@ -39,7 +45,7 @@ def gpu():
         import pynvml as nv
 
         nv.nvmlInit()
-        dev = nv.nvmlDeviceGetHandleByIndex(0)
+        dev = nv.nvmlDeviceGetHandleByIndex(DEVICE)
         mem = nv.nvmlDeviceGetMemoryInfo(dev)
         return dict(
             name=nv.nvmlDeviceGetName(dev),
@@ -80,10 +86,12 @@ class Monitor:
             dict(
                 id=f"worker-{i + 1}",
                 active=self.e.active.get(f"worker-{i + 1}"),
-                ready=not t.done(),
-                provider=self.host["provider"],
+                ready=bool(self.e.tasks and not self.e.tasks[0].done()),
+                provider=self.e.active.get(f"worker-{i + 1}", {}).get(
+                    "provider", "CPU" if self.e.config.placement == "cpu" else self.host["provider"]
+                ),
             )
-            for i, t in enumerate(self.e.tasks[: self.e.config.workers])
+            for i in range(self.e.config.workers)
         ]
 
     def sample(self):
@@ -97,6 +105,8 @@ class Monitor:
         mem = psutil.virtual_memory()
         e.available = mem.available
         e.cpu = psutil.cpu_percent()
+        device = gpu()
+        e.gpu_free = device["total"] - device["used"] if device else None
         point = dict(
             at=now,
             rps=diff["success"] / duration,
@@ -119,7 +129,11 @@ class Monitor:
         self.latest = dict(
             **point,
             totals=dict(current),
-            gpu=gpu(),
+            gpu=device,
+            prediction_mae_ms=np.mean([abs(d["predicted_ms"] - d["execution_ms"]) for d in e.decisions])
+            if e.decisions
+            else None,
+            estimate_sources=dict(Counter(d["source"] for d in e.decisions)),
             workers=self.workers(),
             queues=self.queues(),
             config=e.config.model_dump(),

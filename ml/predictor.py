@@ -142,7 +142,7 @@ class Predictor:
 
     def predict(self, m, n):
         row = self.table.get((m["checksum"], n))
-        if not row:
+        if not row or m["provider"] != self.data["hardware"]["provider"]:
             return None
         x = features(dict(m, batch=n, elements=int(np.prod(m["shape"]))))
         point = evaluate(self.data["point"], x)
@@ -155,7 +155,7 @@ class Predictor:
             if result:
                 return result["upper"], "gradient boost + p95 floor"
         row = self.table.get((m["checksum"], n))
-        if row:
+        if row and m["provider"] == self.data["hardware"]["provider"]:
             return row["p95"], "profile p95"
         return None
 

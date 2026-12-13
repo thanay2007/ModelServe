@@ -5,6 +5,8 @@ import { Panel, Fields, Empty, External } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 export function Keys({ who, data }: { who: Row; data: Row }) {
   const { data: keys } = useData<Row[]>("api-keys"),
+    models = useData<Row[]>("models").data || [],
+    [scope, changeScope] = useState(""),
     [secret, set] = useState("");
   const { run, busy } = useRun();
   return (
@@ -17,7 +19,18 @@ export function Keys({ who, data }: { who: Row; data: Row }) {
               disabled={busy}
               onClick={() =>
                 run(
-                  async () => set((await api("api-keys", "POST")).token),
+                  async () =>
+                    set(
+                      (
+                        await api(
+                          "api-keys" +
+                            (scope
+                              ? "?model=" + encodeURIComponent(scope)
+                              : ""),
+                          "POST",
+                        )
+                      ).token,
+                    ),
                   "Key created",
                 )
               }
@@ -28,6 +41,21 @@ export function Keys({ who, data }: { who: Row; data: Row }) {
           )
         }
       >
+        {who.role !== "guest" && (
+          <label>
+            New key permissions
+            <select value={scope} onChange={(e) => changeScope(e.target.value)}>
+              <option value="">Full account access</option>
+              {models
+                .filter((m) => m.active)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    Predict only · {m.id}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         {secret && (
           <div className="inset stack">
             <strong>Copy this key now. It will only appear once.</strong>
@@ -44,7 +72,8 @@ export function Keys({ who, data }: { who: Row; data: Row }) {
         ) : (
           keys.map((k) => (
             <div className="worker between" key={k.id}>
-              <code>{k.prefix}…</code>Expires{" "}
+              <code>{k.prefix}…</code>
+              {k.model ? "Predict · " + k.model : "Full account"} · Expires{" "}
               {new Date(k.expires * 1000).toLocaleDateString()}
               <Button
                 variant="danger"
