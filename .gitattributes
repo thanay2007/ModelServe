@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.onnx binary
+*.png binary
+*.csv text eol=lf
+*.json text eol=lf

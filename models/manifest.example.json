@@ -1,0 +1,8 @@
+{
+  "name": "my-iris",
+  "file": "iris.onnx",
+  "task": "tabular",
+  "labels": "setosa,versicolor,virginica",
+  "input": {"name":"features","dtype":"float32","shape":["batch",4]},
+  "output": {"name":"output","dtype":"float32","shape":["batch",3],"semantics":"logits"}
+}

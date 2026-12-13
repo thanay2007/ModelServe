@@ -1,0 +1,52 @@
+name: ModelServe checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.11"
+      - run: uv sync --frozen --extra cpu
+      - run: .venv/bin/ruff check backend engine ml benchmarks observability scripts sdk tests
+      - run: .venv/bin/mypy engine ml backend/app benchmarks observability
+      - run: .venv/bin/alembic upgrade head
+      - run: .venv/bin/python -m pytest -q
+  console:
+    # Playwright 1.56 supports Ubuntu 24.04 for Chromium installation.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: docker compose --project-directory .. -f ../compose.yaml up --build --wait -d
+        env:
+          API_CPUS: "2"
+      - run: npm test
+      - if: failure()
+        run: docker compose -f ../compose.yaml logs --tail 80
+      - if: always()
+        run: docker compose -f ../compose.yaml down
+  cuda:
+    if: github.event_name == 'workflow_dispatch' && vars.GPU_RUNNER == 'enabled'
+    runs-on: [self-hosted, linux, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f compose.yaml -f compose.gpu.yaml up --build --wait -d
+      - run: |
+          curl -fsS -X POST http://localhost:8000/api/v1/models/iris/predict -H 'Content-Type: application/json' -d '{"input":[5,3,1,0.2],"budget_ms":5000}' | python3 -c 'import sys,json; assert json.load(sys.stdin)["provider"]=="CUDA"'
+      - if: always()
+        run: docker compose -f compose.yaml -f compose.gpu.yaml down

@@ -1,0 +1,81 @@
+name: modelserve
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: modelserve
+      POSTGRES_USER: modelserve
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development}
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U modelserve"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: redis-server --maxmemory 96mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    volumes: [artifacts:/srv/.data]
+    environment:
+      DATABASE_URL: postgresql+psycopg://modelserve:${POSTGRES_PASSWORD:-development}@db/modelserve
+      REDIS_URL: redis://redis:6379
+      MODE: ${MODE:-local}
+      REGISTRATION: ${REGISTRATION:-off}
+      ORIGINS: ${ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000}
+      ORT_THREADS: ${ORT_THREADS:-1}
+      TRACE_LIMIT: ${TRACE_LIMIT:-2000}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    mem_limit: 3g
+    cpus: ${API_CPUS:-4}
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u; u.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  web:
+    build: frontend
+    restart: unless-stopped
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    profiles: [observability]
+    volumes: [./infrastructure/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["127.0.0.1:9090:9090"]
+  grafana:
+    image: grafana/grafana:12.2.1
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-development}
+    volumes:
+      - ./infrastructure/grafana.yml:/etc/grafana/provisioning/datasources/modelserve.yml:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3001:3000"]
+volumes:
+  postgres:
+  artifacts:
+  grafana:
