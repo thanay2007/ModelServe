@@ -1,0 +1,8 @@
+{$DOMAIN} {
+    request_body {
+        max_size 3MB
+    }
+    @backend path /api/* /docs /openapi.json
+    reverse_proxy @backend api:8000
+    reverse_proxy web:3000
+}

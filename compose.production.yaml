@@ -1,0 +1,19 @@
+services:
+  api:
+    environment:
+      MODE: demo
+      REGISTRATION: "off"
+      ORIGINS: https://${DOMAIN:?Set DOMAIN}
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+    depends_on:
+      web: {condition: service_healthy}
+volumes:
+  caddy:

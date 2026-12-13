@@ -1,0 +1,417 @@
+{
+  "digit-cnn": {
+    "architecture": "TinyConv",
+    "task": "image",
+    "labels": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "dataset": "UCI Digits",
+    "quality": 0.9777777777777777,
+    "validation_size": 360,
+    "mae": null,
+    "precision": "FP32",
+    "sample": [
+      [
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.75,
+          0.875,
+          0.75,
+          0.1875,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.75,
+          0.3125,
+          0.0,
+          0.1875,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.125,
+          0.25,
+          0.0625,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.25,
+          1.0,
+          0.875,
+          0.75,
+          0.9375,
+          0.25,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.25,
+          0.0,
+          0.0,
+          0.5,
+          0.5,
+          0.0
+        ],
+        [
+          0.0,
+          0.0625,
+          0.0,
+          0.0,
+          0.0,
+          0.6875,
+          0.3125,
+          0.0
+        ],
+        [
+          0.0,
+          0.375,
+          0.875,
+          0.0625,
+          0.125,
+          0.9375,
+          0.0625,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.875,
+          1.0,
+          0.25,
+          0.0,
+          0.0
+        ]
+      ]
+    ],
+    "group": "digits"
+  },
+  "digit-mlp": {
+    "architecture": "Digit MLP",
+    "task": "image",
+    "labels": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "dataset": "UCI Digits",
+    "quality": 0.9805555555555555,
+    "validation_size": 360,
+    "mae": null,
+    "precision": "FP32",
+    "sample": [
+      [
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.75,
+          0.875,
+          0.75,
+          0.1875,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.75,
+          0.3125,
+          0.0,
+          0.1875,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.125,
+          0.25,
+          0.0625,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.25,
+          1.0,
+          0.875,
+          0.75,
+          0.9375,
+          0.25,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.25,
+          0.0,
+          0.0,
+          0.5,
+          0.5,
+          0.0
+        ],
+        [
+          0.0,
+          0.0625,
+          0.0,
+          0.0,
+          0.0,
+          0.6875,
+          0.3125,
+          0.0
+        ],
+        [
+          0.0,
+          0.375,
+          0.875,
+          0.0625,
+          0.125,
+          0.9375,
+          0.0625,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.875,
+          1.0,
+          0.25,
+          0.0,
+          0.0
+        ]
+      ]
+    ],
+    "group": "digits"
+  },
+  "digit-int8": {
+    "architecture": "Digit MLP",
+    "task": "image",
+    "labels": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "dataset": "UCI Digits",
+    "quality": 0.9805555555555555,
+    "validation_size": 360,
+    "mae": null,
+    "precision": "INT8",
+    "sample": [
+      [
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.75,
+          0.875,
+          0.75,
+          0.1875,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.75,
+          0.3125,
+          0.0,
+          0.1875,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.125,
+          0.25,
+          0.0625,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.25,
+          1.0,
+          0.875,
+          0.75,
+          0.9375,
+          0.25,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.25,
+          0.0,
+          0.0,
+          0.5,
+          0.5,
+          0.0
+        ],
+        [
+          0.0,
+          0.0625,
+          0.0,
+          0.0,
+          0.0,
+          0.6875,
+          0.3125,
+          0.0
+        ],
+        [
+          0.0,
+          0.375,
+          0.875,
+          0.0625,
+          0.125,
+          0.9375,
+          0.0625,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.5,
+          0.875,
+          1.0,
+          0.25,
+          0.0,
+          0.0
+        ]
+      ]
+    ],
+    "group": "digits"
+  },
+  "iris": {
+    "architecture": "Iris MLP",
+    "task": "tabular",
+    "labels": [
+      "setosa",
+      "versicolor",
+      "virginica"
+    ],
+    "dataset": "UCI Iris",
+    "quality": 1.0,
+    "validation_size": 30,
+    "mae": null,
+    "precision": "FP32",
+    "sample": [
+      4.4,
+      3.0,
+      1.3,
+      0.2
+    ]
+  },
+  "linear": {
+    "architecture": "Linear regressor",
+    "task": "regression",
+    "labels": [],
+    "dataset": "Synthetic linear data",
+    "quality": null,
+    "validation_size": 100,
+    "mae": 0.01598054363686251,
+    "precision": "FP32",
+    "sample": [
+      1.02257,
+      2.43975,
+      1.38427
+    ]
+  },
+  "sentiment": {
+    "architecture": "Sentiment Lite",
+    "task": "text",
+    "labels": [
+      "Negative",
+      "Positive"
+    ],
+    "dataset": "Toy word pairs",
+    "quality": 1.0,
+    "validation_size": 39,
+    "mae": null,
+    "precision": "FP32",
+    "sample": "I loved this. It was fast and easy.",
+    "vocab": [
+      "amazing",
+      "annoying",
+      "awesome",
+      "awful",
+      "bad",
+      "beautiful",
+      "best",
+      "boring",
+      "brilliant",
+      "broken",
+      "confusing",
+      "delightful",
+      "difficult",
+      "disappointing",
+      "dislike",
+      "dull",
+      "easy",
+      "enjoyable",
+      "excellent",
+      "exciting",
+      "fantastic",
+      "fast",
+      "frustrating",
+      "fun",
+      "good",
+      "great",
+      "happy",
+      "hate",
+      "hated",
+      "helpful",
+      "horrible",
+      "love",
+      "loved",
+      "nice",
+      "perfect",
+      "poor",
+      "recommend",
+      "sad",
+      "slow",
+      "smooth",
+      "terrible",
+      "ugly",
+      "useless",
+      "waste",
+      "wonderful",
+      "worst"
+    ]
+  }
+}

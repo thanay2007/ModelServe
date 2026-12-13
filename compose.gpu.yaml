@@ -1,0 +1,8 @@
+services:
+  api:
+    build:
+      context: .
+      args: {RUNTIME: gpu}
+    gpus: all
+    environment:
+      PROVIDER: CUDA
