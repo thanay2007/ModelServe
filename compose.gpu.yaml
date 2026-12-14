@@ -6,3 +6,4 @@ services:
     gpus: all
     environment:
       PROVIDER: CUDA
+      CUDA_DEVICE: ${CUDA_DEVICE:-0}

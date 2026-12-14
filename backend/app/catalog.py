@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 
-from engine.runtime import inspect
+from engine.runtime import PROVIDER, load
 
 
 def bundled(extras=False):
@@ -12,6 +12,14 @@ def bundled(extras=False):
         manifest.update(json.loads(extra.read_text()))
     for name, meta in manifest.items():
         file = path / f"{name}.onnx"
+        data = file.read_bytes()
+        cpu = load(data, provider="CPU")[1]
+        info = cpu
+        if PROVIDER == "CUDA" and meta["precision"] != "INT8":
+            try:
+                info = load(data, provider="CUDA")[1]
+            except (ValueError, RuntimeError):
+                info = cpu
         yield dict(
             id=name,
             version=1,
@@ -21,11 +29,12 @@ def bundled(extras=False):
             active=True,
             description="",
             **meta,
-            **inspect(file.read_bytes(), True),
+            **info,
+            cpu_profile=cpu if info["provider"] == "CUDA" else None,
         )
 
 
-def choose(models, model, preference, minimum, estimate):
+def eligible(models, model, preference, minimum):
     candidates = [model]
     if preference != "explicit" and model.get("group"):
         candidates = [
@@ -42,6 +51,11 @@ def choose(models, model, preference, minimum, estimate):
     ]
     if not candidates:
         raise ValueError("No compatible model meets the validation accuracy requirement")
+    return candidates
+
+
+def choose(models, model, preference, minimum, estimate):
+    candidates = eligible(models, model, preference, minimum)
     if preference == "quality":
         return max(candidates, key=lambda m: m.get("quality") or 0)
     if preference == "smallest":

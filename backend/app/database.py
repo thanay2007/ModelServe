@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 
 from sqlalchemy import (
@@ -45,6 +46,12 @@ models = Table(
     Column("owner", String),
     Column("description", String),
 )
+prediction_keys = Table(
+    "prediction_keys",
+    schema,
+    Column("key", ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True),
+    Column("model", String, nullable=False),
+)
 versions = Table(
     "versions",
     schema,
@@ -69,6 +76,33 @@ profiles = Table(
 )
 predictors = Table("predictors", schema, Column("id", String, primary_key=True), Column("metrics", JSON))
 settings = Table("settings", schema, Column("name", String, primary_key=True), Column("config", JSON))
+events = Table(
+    "model_events",
+    schema,
+    Column("id", Integer, primary_key=True),
+    Column("model", String, index=True),
+    Column("version", Integer),
+    Column("state", String),
+    Column("at", Float),
+    Column("actor", String),
+)
+pending = Table(
+    "pending_jobs",
+    schema,
+    Column("id", String, primary_key=True),
+    Column("kind", String),
+    Column("payload", JSON),
+)
+
+
+def transition(conn, name, version, actor, *states):
+    conn.execute(
+        events.insert(),
+        [
+            dict(model=name, version=version, state=state, at=time.time(), actor=actor)
+            for state in states
+        ],
+    )
 
 
 def all_rows(table):
@@ -82,7 +116,12 @@ def save_version(m, new):
             conn.execute(
                 models.insert().values(id=m["id"], owner=m["owner"], description=m["description"])
             )
+        for version in conn.execute(
+            select(versions.c.version).where(versions.c.model == m["id"], versions.c.active)
+        ).scalars():
+            transition(conn, m["id"], version, m["owner"], "Inactive")
         conn.execute(versions.update().where(versions.c.model == m["id"]).values(active=False))
         conn.execute(
             versions.insert().values(model=m["id"], version=m["version"], active=True, manifest=m)
         )
+        transition(conn, m["id"], m["version"], m["owner"], "Registered", "Ready", "Active")

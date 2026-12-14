@@ -15,12 +15,12 @@ from pydantic import BaseModel, Field
 
 from backend.app import auth, lab, registry
 from backend.app.auth import admin, identity
-from backend.app.catalog import choose
+from backend.app.catalog import eligible
 from backend.app.database import ROOT, all_rows, db, schema, settings
 from engine.core import Engine, Failure
 from engine.schedule import Config, Policy
 from ml.predictor import Predictor
-from observability.live import Monitor, record
+from observability.live import Monitor, record, provider
 
 
 @asynccontextmanager
@@ -28,14 +28,20 @@ async def lifespan(app):
     schema.create_all(db)
     auth.initialize()
     registry.initialize()
-    lab.setup()
-    saved = all_rows(settings)
-    cfg = Config(**saved[0]["config"]) if saved else Config()
+    saved = {r["name"]: r["config"] for r in all_rows(settings)}
+    cfg = Config(**saved.get("engine", {}))
     path = ROOT / "predictor.json"
     predictor = Predictor(path) if path.exists() else Predictor()
+    if "predictor" in saved:
+        predictor = lab.load_predictor(saved["predictor"]["version"])
     e = Engine(cfg, predictor, record)
     app.state.engine = e
+    for name in filter(None, os.getenv("EAGER_MODELS", "").split(",")):
+        await registry.warm(
+            e, registry.find(name.strip(), dict(id="system", role="admin"), serving=True), "system"
+        )
     e.start()
+    lab.setup(e)
     monitor = Monitor(e)
     app.state.monitor = monitor
     monitor.sample()
@@ -50,6 +56,8 @@ async def lifespan(app):
             job.cancel()
         await asyncio.gather(*lab.tasks.values(), return_exceptions=True)
         await e.close()
+        if os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+            await asyncio.to_thread(provider.force_flush)
         db.dispose()
         for file in registry.retired:
             file.unlink(missing_ok=True)
@@ -140,16 +148,17 @@ class Tensor(Prediction):
 @api.post("/models/{name}/predict")
 async def predict(name: str, payload: Prediction, req: Request, user=Depends(identity)):
     e = req.app.state.engine
+    if user.get("model") and (payload.preference != "explicit" or payload.version is not None):
+        raise Failure(403, "Prediction keys can only use the active version of the selected model")
     m = registry.find(name, user, payload.version, True)
     if payload.version is not None and payload.preference != "explicit":
         raise Failure(422, "Choose a specific version or automatic variant selection")
     try:
-        m = choose(
+        candidates = eligible(
             registry.visible(user),
             m,
             payload.preference,
             payload.minimum_quality,
-            lambda v: e.estimate(v, 1)[0] + (0 if v["checksum"] in e.sessions.entries else v["load_ms"]),
         )
     except ValueError as exc:
         raise Failure(422, str(exc)) from exc
@@ -164,6 +173,7 @@ async def predict(name: str, payload: Prediction, req: Request, user=Depends(ide
                 payload.cache,
                 payload.preference,
                 req.state.arrival,
+                candidates=candidates,
             )
         )
         try:
@@ -230,10 +240,16 @@ async def configure(payload: Config, req: Request, user=Depends(admin)):
     cfg = Config.model_validate(
         {**req.app.state.engine.config.model_dump(), **payload.model_dump(exclude_unset=True)}
     )
-    req.app.state.engine.configure(cfg)
-    with db.begin() as conn:
-        conn.execute(settings.delete())
-        conn.execute(settings.insert().values(name="engine", config=cfg.model_dump()))
+    engine = req.app.state.engine
+    old = engine.config
+    engine.configure(cfg)
+    try:
+        with db.begin() as conn:
+            conn.execute(settings.delete().where(settings.c.name == "engine"))
+            conn.execute(settings.insert().values(name="engine", config=cfg.model_dump()))
+    except Exception:
+        engine.configure(old)
+        raise
     return cfg
 
 

@@ -20,7 +20,7 @@ All timing arithmetic uses milliseconds after conversion from the monotonic cloc
 
 ```text
 slack_ms = 1000 × (D − now) − load_ms − predicted_execution_ms − response_allowance_ms
-useful_capacity = b / predicted_execution_ms
+useful_capacity = b / (load_ms + predicted_execution_ms)
 ```
 
 Time already spent queuing is reflected in `D − now`. Double-counting that delay would incorrectly reduce slack. A candidate requires compatible inputs, a free slot, an allowed batch size and sufficient estimated memory. The ML policy prefers the highest capacity among candidates with nonnegative slack. The [architecture](../ARCHITECTURE.md) explains overload and fallback behavior.
@@ -70,6 +70,22 @@ The first workload alternates 5 and 50 ms budgets at 100 requests/s. The individ
 
 The overload trace schedules forty arrivals at each quarter-second boundary, with one worker and space for four pending requests. Calls may dispatch while the generator is still issuing a burst. All admitted calls completed on time. No generator slots were dropped in either scenario. These deliberately small trials illustrate admission behavior and are insufficient to infer saturation throughput.
 
-## Further experiments
+## Additional CPU experiments
 
-The UI can vary offered load, concurrency, budgets, burst patterns, mixed models and repetitions. The current stored study covers one offered rate and one host. Multi-host generalization, GPU comparisons, broad ablations, a full load sweep, held-out architectures and a comparison against Triton remain unmeasured. No simulated performance data is substituted.
+Run `uv run --frozen --extra cpu python -m scripts.study` on the profiling host. Regenerate a matching predictor first with `scripts.profile` on different hardware. The study writes [summaries](../experiments/study.json), [33,552 individual arrivals](../experiments/study.jsonl.gz) and the plot below. Each configuration ran twice for one second. These short runs shared a laptop with other processes, including Docker builds. Interpret differences as observations on this host.
+
+![Batch limits across three models and three arrival rates](../experiments/study.png)
+
+At 768 offered requests per second, the digit CNN with batch limit one served about 694 requests per second on time, averaged over both runs. Limit eight served 768. The digit MLP already served 768 with limit one. Each burst contains eight arrivals, so a limit of sixteen can introduce additional waiting. The study also includes cold and warmed sessions with one, two and four workers.
+
+At 360 offered requests per second, the variant comparison replayed all 360 held-out digit images in label-aligned order. It required a measured validation accuracy of at least 97%. Highest-quality selection achieved 98.06% accuracy on both runs, with 360 timely predictions per second. Automatic selection achieved 97.78% and 98.06%, also at 360 timely predictions per second. The fastest-estimate policy had one timeout in the first trial. Accuracy uses completed predictions only.
+
+For the ablations, each trial offered 240 digit requests per second with alternating 3 and 30 ms objectives. The full ML policy averaged 127.5 timely predictions per second. Disabling the fitted predictor while retaining measured profiles achieved about 188.6. Limiting batches to one achieved 127.6, disabling deadline ranking and slack checks achieved 121.8, and fixing the model achieved 146.3. Scoring overhead and generator timing warrant longer follow-up runs before inferring causality.
+
+## Device placement
+
+Run the same script in the GPU environment with `PROVIDER=CUDA`. The [placement report](../experiments/placement.json) and [raw arrivals](../experiments/placement.jsonl.gz) cover TinyConv on Windows with an RTX 3050 Laptop GPU, ONNX Runtime 1.23.2 and one concurrent CUDA slot. Each pair of trials offered 480 calls in total under the rule-based policy. CPU-only placement returned 479 successes and one timeout. Preferred CUDA returned 480 successes. Automatic placement selected CPU for all 480 calls and all succeeded. The two CUDA p95 values were 21.30 and 21.01 ms. These measurements include batching delays and host scheduling. They do not establish a general speed advantage.
+
+## HTTP checks
+
+Run `uv run --frozen --extra cpu --extra load locust -f benchmarks/locustfile.py --headless -u 12 -r 4 -t 15s -H http://127.0.0.1:8000 --only-summary`. The first local CPU Docker run recorded 1,639 calls, four HTTP 504 responses and a client p95 of 35 ms. A second run recorded 2,018 calls with zero failures and a p95 of 32 ms. Both used a 150 ms server budget. The generator and Docker shared the same machine. These checks measure a bounded concurrent workload. A sustained saturation limit, cross-host generalization, held-out architectures and comparisons to external serving systems remain unmeasured.

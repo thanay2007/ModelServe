@@ -8,10 +8,22 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Request, Response
 
 from backend.app.auth import MODE, admin, identity
-from backend.app.database import ROOT, all_rows, db, jobs, predictors, profiles
+from backend.app.catalog import eligible
+from backend.app.database import (
+    ROOT,
+    all_rows,
+    db,
+    jobs,
+    predictors,
+    profiles,
+    pending,
+    settings,
+    transition,
+)
 from backend.app.registry import find, visible
 from benchmarks.load import Scenario, compare
 from engine.core import Failure
+from engine.schedule import Config
 from ml.predictor import Predictor
 from ml.profiling import hardware, profile, summaries
 from scripts.profile import generate
@@ -22,7 +34,12 @@ reports: dict[str, dict] = {}
 profile_reports: dict[str, dict] = {}
 
 
-def setup():
+cancellations: set[str] = set()
+training_error: str | None = None
+
+
+def setup(engine):
+    profile_reports.clear()
     reports.clear()
     reports["reference"] = dict(
         id="reference",
@@ -34,6 +51,12 @@ def setup():
         reports[row["id"]] = row["report"]
     for item in all_rows(profiles):
         profile_reports[item["id"]] = item["report"]
+    if MODE != "demo":
+        for job in all_rows(pending):
+            payload = job["payload"]
+            payload["restarted"] = True
+            payload["hardware"] = hardware()
+            start_job(engine, job["id"], job["kind"], payload)
 
 
 def reserve():
@@ -80,7 +103,18 @@ async def run(cfg: Scenario, req: Request, user=Depends(admin)):
     if first.get("sample") is None:
         raise Failure(422, "Benchmarks require a curated sample")
     models = [first]
+    if cfg.dataset == "digits" and first.get("group") != "digits":
+        raise Failure(422, "Select a digit classifier for the digits dataset")
+    if cfg.dataset == "text lengths" and first["task"] != "text":
+        raise Failure(422, "Select a text classifier for variable lengths")
+    if cfg.preference != "explicit" or cfg.minimum_quality is not None:
+        try:
+            models = eligible(visible(user), first, cfg.preference, cfg.minimum_quality)
+        except ValueError as exc:
+            raise Failure(422, str(exc)) from exc
     if cfg.pattern == "mixed models":
+        if cfg.dataset != "sample" or cfg.preference != "explicit" or cfg.minimum_quality is not None:
+            raise Failure(422, "Mixed models require explicit selection and each model's sample")
         models.extend(
             m
             for m in visible(user)
@@ -98,23 +132,8 @@ async def run(cfg: Scenario, req: Request, user=Depends(admin)):
         results=[],
         raw=[],
     )
-    reports[uid] = r
-
-    async def work():
-        try:
-            await compare(cfg, models, e.config, e.predictor, r)
-            r["status"] = "Complete"
-        except asyncio.CancelledError:
-            r["status"] = "Cancelled"
-        except Exception:
-            r["status"] = "Failed"
-        finally:
-            rows = r.pop("raw")
-            await asyncio.to_thread(lambda: (ROOT / f"{uid}.json").write_text(json.dumps(rows)))
-            with db.begin() as conn:
-                conn.execute(jobs.insert().values(id=uid, owner=user["id"], report=r))
-
-    launch(uid, work())
+    r["models"] = [dict(id=m["id"], version=m["version"], checksum=m["checksum"]) for m in models]
+    enqueue(e, uid, "benchmark", r)
     return report(uid, user)
 
 
@@ -127,7 +146,8 @@ async def results(uid: str, user=Depends(identity)):
 @router.post("/benchmarks/{uid}/cancel")
 async def cancel(uid: str, user=Depends(admin)):
     report(uid, user)
-    if uid in tasks:
+    if uid in tasks and uid in reports and reports[uid].get("raw") is not None:
+        cancellations.add(uid)
         tasks[uid].cancel()
     return {"id": uid}
 
@@ -159,7 +179,10 @@ def export(uid: str, format: str = "json", user=Depends(identity)):
 async def predictor(req: Request, user=Depends(identity)):
     p = req.app.state.engine.predictor
     return dict(
-        **p.report(), training="train" in tasks, versions=[r["id"] for r in all_rows(predictors)]
+        **p.report(),
+        training="train" in tasks,
+        training_error=training_error,
+        versions=[r["id"] for r in all_rows(predictors)],
     )
 
 
@@ -169,12 +192,79 @@ async def estimate(req: Request, model: str, batch: int, user=Depends(identity))
     return {"estimate": req.app.state.engine.predictor.predict(m, batch)}
 
 
-@router.post("/predictor/train", status_code=202)
-async def fit(req: Request, user=Depends(admin)):
-    reserve()
+def enqueue(engine, uid, kind, payload):
+    with db.begin() as conn:
+        conn.execute(pending.insert().values(id=uid, kind=kind, payload=payload))
+        if kind == "profile":
+            transition(conn, payload["model"], payload["version"], payload["owner"], "Profiling")
+    start_job(engine, uid, kind, payload)
 
-    async def work():
-        dest = ROOT / uuid4().hex
+
+def start_job(engine, uid, kind, payload):
+    if kind == "benchmark":
+        reports[uid] = payload
+        launch(uid, benchmark_job(engine, uid, payload))
+    elif kind == "profile":
+        profile_reports[uid] = payload
+        launch(uid, profile_job(uid, payload))
+    elif kind == "train":
+        launch(uid, training_job(engine, uid, payload))
+
+
+def finish(conn, uid):
+    conn.execute(pending.delete().where(pending.c.id == uid))
+
+
+async def benchmark_job(engine, uid, r):
+    cfg = Scenario(**r["config"])
+    user = dict(id=r["owner"], role="admin")
+    try:
+        models = [find(item["id"], user, item["version"], True) for item in r["models"]]
+        if [m["checksum"] for m in models] != [item["checksum"] for item in r["models"]]:
+            raise ValueError("Model changed")
+        await compare(cfg, models, Config(**r["settings"]), engine.predictor, r)
+        status = "Complete"
+    except asyncio.CancelledError:
+        if uid not in cancellations:
+            raise
+        status = "Cancelled"
+    except Exception:
+        status = "Failed"
+    rows = r.pop("raw")
+    await asyncio.to_thread((ROOT / f"{uid}.json").write_text, json.dumps(rows))
+    with db.begin() as conn:
+        conn.execute(jobs.insert().values(id=uid, owner=r["owner"], report=r | {"status": status}))
+        finish(conn, uid)
+    r["status"] = status
+    cancellations.discard(uid)
+
+
+async def profile_job(uid, r):
+    try:
+        m = find(r["model"], dict(id=r["owner"], role="admin"), r["version"])
+        if m["checksum"] != r["checksum"]:
+            raise ValueError("Model changed")
+        rows = await asyncio.to_thread(profile, [m], 5, 20)
+        r.update(status="Complete", results=summaries(rows))
+    except Exception:
+        r["status"] = "Failed"
+    with db.begin() as conn:
+        conn.execute(profiles.insert().values(id=uid, model=r["model"], report=r))
+        transition(
+            conn,
+            r["model"],
+            r["version"],
+            r["owner"],
+            "Ready" if r["status"] == "Complete" else "Failed",
+        )
+        finish(conn, uid)
+
+
+async def training_job(engine, uid, payload):
+    global training_error
+    training_error = None
+    dest = ROOT / payload["folder"]
+    try:
         scores = await asyncio.to_thread(generate, dest)
         path = dest / "predictor.json"
         p = Predictor(path)
@@ -184,31 +274,62 @@ async def fit(req: Request, user=Depends(admin)):
                     id=p.data["version"], metrics=dict(scores=scores, folder=dest.name)
                 )
             )
-        (ROOT / "predictor.json").write_bytes(path.read_bytes())
-        req.app.state.engine.predictor = p
+            activate_predictor(conn, p)
+            finish(conn, uid)
+        engine.predictor = p
+    except Exception:
+        training_error = "Training failed. Check the model artifacts and available memory."
+        with db.begin() as conn:
+            finish(conn, uid)
 
-    launch("train", work())
+
+def activate_predictor(conn, p):
+    conn.execute(settings.delete().where(settings.c.name == "predictor"))
+    conn.execute(settings.insert().values(name="predictor", config={"version": p.data["version"]}))
+
+
+def load_predictor(version):
+    for row in all_rows(predictors):
+        if row["id"] == version:
+            return Predictor(ROOT / row["metrics"]["folder"] / "predictor.json")
+    raise Failure(404, "Unknown predictor version")
+
+
+@router.post("/predictor/versions/{version}/activate")
+async def activate(version: str, req: Request, user=Depends(admin)):
+    reserve()
+    p = load_predictor(version)
+    if not p.compatible:
+        raise Failure(409, "Predictor does not match this host")
+    with db.begin() as conn:
+        activate_predictor(conn, p)
+    req.app.state.engine.predictor = p
+    return {"version": version}
+
+
+@router.post("/predictor/train", status_code=202)
+async def fit(req: Request, user=Depends(admin)):
+    reserve()
+    enqueue(req.app.state.engine, "train", "train", dict(folder=uuid4().hex))
     return {"training": True}
 
 
 @router.post("/models/{name}/profile", status_code=202)
-async def measure(name: str, user=Depends(admin)):
+async def measure(name: str, req: Request, user=Depends(admin)):
     reserve()
     m = find(name, user)
     uid = uuid4().hex
-    r = dict(id=uid, model=name, status="Profiling", hardware=hardware(), results=[])
-    profile_reports[uid] = r
-
-    async def work():
-        try:
-            rows = await asyncio.to_thread(profile, [m], 5, 20)
-            r.update(status="Complete", results=summaries(rows))
-        except Exception:
-            r["status"] = "Failed"
-        with db.begin() as conn:
-            conn.execute(profiles.insert().values(id=uid, model=name, report=r))
-
-    launch(uid, work())
+    r = dict(
+        id=uid,
+        model=name,
+        version=m["version"],
+        checksum=m["checksum"],
+        owner=user["id"],
+        status="Profiling",
+        hardware=hardware(),
+        results=[],
+    )
+    enqueue(req.app.state.engine, uid, "profile", r)
     return r
 
 

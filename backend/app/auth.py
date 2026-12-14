@@ -13,7 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.database import db, keys, users
+from backend.app.database import db, keys, users, prediction_keys
 from engine.core import Failure
 
 MODE = os.getenv("MODE", "local")
@@ -33,13 +33,16 @@ class Login(BaseModel):
 
 
 def initialize():
+    tokens.clear()
     with db.begin() as conn:
         if not conn.execute(select(users).where(users.c.id == "local")).first():
             conn.execute(users.insert().values(id="local", role="admin", created=time.time()))
-        for k, u, role, expiry in conn.execute(
-            select(keys.c.hash, users.c.id, users.c.role, keys.c.expires).join(users)
+        for k, u, role, expiry, model in conn.execute(
+            select(
+                keys.c.hash, users.c.id, users.c.role, keys.c.expires, prediction_keys.c.model
+            ).select_from(keys.join(users).outerjoin(prediction_keys))
         ):
-            tokens[k] = dict(id=u, role=role, expires=expiry)
+            tokens[k] = dict(id=u, role=role, expires=expiry, model=model)
 
 
 async def rate(scope, limit):
@@ -73,6 +76,10 @@ async def identity(req: Request):
         user = tokens.get(sha(header.removeprefix("Bearer ")))
         if not user or user["expires"] < time.time():
             raise Failure(401, "Invalid or expired key")
+        if user.get("model") and (
+            req.method != "POST" or req.url.path != f"/api/v1/models/{user['model']}/predict"
+        ):
+            raise Failure(403, "Key is restricted to this model's prediction endpoint")
     elif MODE == "private":
         raise Failure(401, "Sign in required")
     else:
@@ -87,13 +94,14 @@ async def admin(user=Depends(identity)):
     return user
 
 
-def issue(user, session=False):
+def issue(user, session=False, model=None):
     secret = "ms_" + secrets.token_urlsafe(32)
+    uid = uuid4().hex
     expiry = time.time() + (43200 if session else 90 * 86400)
     with db.begin() as conn:
         conn.execute(
             keys.insert().values(
-                id=uuid4().hex,
+                id=uid,
                 user=user["id"],
                 hash=sha(secret),
                 prefix=secret[:10],
@@ -101,8 +109,10 @@ def issue(user, session=False):
                 session=session,
             )
         )
-    tokens[sha(secret)] = dict(id=user["id"], role=user["role"], expires=expiry)
-    return dict(token=secret, expires=expiry)
+        if model:
+            conn.execute(prediction_keys.insert().values(key=uid, model=model))
+    tokens[sha(secret)] = dict(id=user["id"], role=user["role"], expires=expiry, model=model)
+    return dict(id=uid, token=secret, expires=expiry, model=model)
 
 
 @router.post("/auth/register")
@@ -144,10 +154,14 @@ async def me(user=Depends(identity)):
 
 
 @router.post("/api-keys")
-def create_key(user=Depends(identity)):
+async def create_key(model: str | None = None, user=Depends(identity)):
     if user["role"] == "guest":
         raise Failure(403, "Sign in required")
-    return issue(user)
+    if model is not None:
+        from backend.app.registry import find
+
+        find(model, user, serving=True)
+    return issue(user, model=model)
 
 
 @router.get("/api-keys")
@@ -156,9 +170,9 @@ def list_keys(user=Depends(identity)):
         return [
             dict(r)
             for r in conn.execute(
-                select(keys.c.id, keys.c.prefix, keys.c.expires).where(
-                    keys.c.user == user["id"], keys.c.session.is_(False)
-                )
+                select(keys.c.id, keys.c.prefix, keys.c.expires, prediction_keys.c.model)
+                .select_from(keys.outerjoin(prediction_keys))
+                .where(keys.c.user == user["id"], keys.c.session.is_(False))
             ).mappings()
         ]
 
@@ -169,6 +183,8 @@ def revoke(key: str, user=Depends(identity)):
         val = conn.execute(
             keys.delete().where(keys.c.id == key, keys.c.user == user["id"]).returning(keys.c.hash)
         ).scalar()
+        if val:
+            conn.execute(prediction_keys.delete().where(prediction_keys.c.key == key))
     if not val:
         raise Failure(404, "Key not found")
     tokens.pop(val, None)

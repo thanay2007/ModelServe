@@ -10,7 +10,7 @@ class Visitor(HttpUser):
     def classify(self):
         self.client.post(
             "/api/v1/models/iris/predict",
-            json={"input": [5.1, 3.5, 1.4, 0.2]},
+            json={"input": [5.1, 3.5, 1.4, 0.2], "budget_ms": int(os.getenv("LOCUST_BUDGET_MS", "150"))},
             headers={"Authorization": "Bearer " + os.environ["MODELSERVE_KEY"]}
             if "MODELSERVE_KEY" in os.environ
             else {},

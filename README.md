@@ -114,6 +114,8 @@ Optional [export recipes](scripts/export.py) cover ResNet-18, MobileNetV3 Small 
 
 ## Prediction API
 
+To publish your own model, run `uv run --frozen --extra cpu python -m sdk.examples.upload` from this directory with the API running. It registers a uniquely named copy of the Iris classifier, warms the session, creates a prediction-only key and makes a request. See the [client walkthrough](docs/api.md#publish-a-model-from-python) for the code, URL, credentials and version updates.
+
 ```sh
 curl -X POST http://localhost:8000/api/v1/models/iris/predict \
   -H 'Content-Type: application/json' \

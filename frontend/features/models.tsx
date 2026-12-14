@@ -52,6 +52,10 @@ export function Models({
     3000,
   ).data;
   const profile = profiles?.at(-1);
+  const events = useData<Row[]>(
+    admin && id ? "models/" + id + "/events" : "",
+    3000,
+  ).data;
   const [metric, plot] = useState("mean");
   function action(path: string, method = "POST") {
     run(async () => {
@@ -219,6 +223,11 @@ export function Models({
                 <Button variant="outline" onClick={() => action("/profile")}>
                   Profile model
                 </Button>
+                {m.active && (
+                  <Button variant="outline" onClick={() => action("/warm")}>
+                    Warm up
+                  </Button>
+                )}
                 {!m.trusted && (
                   <>
                     <Button
@@ -260,8 +269,8 @@ export function Models({
                 "Data type": m.dtype,
                 "Batch limit": m.max_batch,
                 Provider: m.provider,
-                Resident: data.loaded.includes(
-                  (m.trusted ? "" : "isolated:") + m.checksum,
+                Resident: data.loaded.some((key: string) =>
+                  key.endsWith(m.checksum),
                 )
                   ? "Yes"
                   : "No",
@@ -279,6 +288,18 @@ export function Models({
             />
           </div>
           <p className="mono">SHA-256 · {m.checksum}</p>
+          <p className="mono">POST {m.predict_path}</p>
+          {!!events?.length && (
+            <details>
+              <summary>Lifecycle history</summary>
+              {events.slice(0, 20).map((event) => (
+                <p key={event.id}>
+                  {new Date(event.at * 1000).toLocaleString()} · v
+                  {event.version} · {event.state}
+                </p>
+              ))}
+            </details>
+          )}
           {versions && versions.length > 1 && (
             <div className="row wraprow">
               {versions.map((v) => (

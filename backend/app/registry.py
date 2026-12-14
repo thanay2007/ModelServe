@@ -3,13 +3,14 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, UploadFile
+from fastapi import APIRouter, Depends, Form, UploadFile, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
-from backend.app.auth import MODE, admin, identity
+from backend.app.auth import MODE, admin, identity, tokens
+from backend.app.database import keys, prediction_keys
 from backend.app.catalog import bundled
-from backend.app.database import ROOT, all_rows, db, models, save_version, versions
+from backend.app.database import ROOT, all_rows, db, models, save_version, versions, transition, events
 from engine.core import Failure
 from engine.runtime import MIB, inspect, read_model
 
@@ -35,15 +36,20 @@ def initialize():
                     "Bundled checksum changed. Use a fresh data directory or migrate the registry."
                 )
             existing.update(
-                {k: m[k] for k in ("provider", "threads", "warm_ms", "load_ms", "rss_delta")}
+                {
+                    k: m[k]
+                    for k in ("provider", "threads", "warm_ms", "load_ms", "rss_delta", "cpu_profile")
+                }
             )
     for entries in catalog.values():
         entries.sort(key=lambda m: m["version"])
 
 
 def public(m):
-    return {k: v for k, v in m.items() if k not in ("path", "vocab", "tokenizer")} | dict(
-        status="Active" if m["active"] else "Inactive"
+    return {k: v for k, v in m.items() if k not in ("path", "vocab", "tokenizer", "cpu_profile")} | dict(
+        predict_path=f"/api/v1/models/{m['id']}/predict",
+        providers=["CUDA", "CPU"] if m.get("cpu_profile") else [m["provider"]],
+        status="Active" if m["active"] else "Inactive",
     )
 
 
@@ -88,40 +94,58 @@ async def history(name: str, user=Depends(identity)):
     return [public(m) for m in catalog[name]]
 
 
+@router.get("/models/{name}/events")
+def lifecycle(name: str, user=Depends(admin)):
+    with db.connect() as conn:
+        rows = conn.execute(
+            select(events).where(events.c.model == name).order_by(events.c.id.desc()).limit(100)
+        )
+        return [dict(row) for row in rows.mappings()]
+
+
+def validate_upload(data, task, labels):
+    info = inspect(data)
+    classes = [s.strip() for s in labels.split(",") if s.strip()]
+    if classes and len(classes) != info["outputs"]:
+        raise ValueError("Label count must match output width")
+    shape = info["shape"]
+    if (task == "image") != (len(shape) == 3) or (task == "image" and shape[0] not in (1, 3)):
+        raise ValueError("Task does not match graph shape")
+    return info, classes
+
+
 async def upload(file, name, user, labels, task, new):
     if MODE == "demo" or os.getenv("UPLOADS", "on" if MODE == "local" else "off") != "on":
         raise Failure(403, "Uploads disabled")
-    if len(catalog) >= 32 or len(catalog.get(name, [])) >= 10:
-        raise Failure(429, "Registry capacity reached")
     if task not in ("tabular", "image", "regression"):
         raise Failure(422, "Choose image, tabular or regression")
     data = await file.read(16 * MIB + 1)
     if not data or len(data) > 16 * MIB or not (file.filename or "").lower().endswith(".onnx"):
         raise Failure(422, "Expected an ONNX file up to 16 MiB")
     async with lock:
+        if (new and len(catalog) >= 32) or len(catalog.get(name, [])) >= 10:
+            raise Failure(429, "Registry capacity reached")
         if new and name in catalog:
             raise Failure(409, "Name taken. Upload a new version instead.")
         if not new:
             find(name, user)
+        version = len(catalog.get(name, [])) + 1
+        with db.begin() as conn:
+            transition(conn, name, version, user["id"], "Uploaded", "Validating")
         try:
-            info = await asyncio.to_thread(inspect, data)
+            info, classes = await asyncio.to_thread(validate_upload, data, task, labels)
         except Exception as exc:
+            with db.begin() as conn:
+                transition(conn, name, version, user["id"], "Failed")
             raise Failure(422, "Model validation failed. " + str(exc)[:180]) from exc
-        classes = [s.strip() for s in labels.split(",") if s.strip()]
-        if classes and len(classes) != info["outputs"]:
-            raise Failure(422, "Label count must match output width")
-        shape = info["shape"]
-        if (task == "image") != (len(shape) == 3) or (task == "image" and shape[0] not in (1, 3)):
-            raise Failure(422, "Task does not match graph shape")
         path = ROOT / f"{uuid4().hex}.onnx"
-        path.write_bytes(data)
         m = dict(
             **info,
             id=name,
             path=str(path),
-            version=len(catalog.get(name, [])) + 1,
-            owner=user["id"],
-            description="",
+            version=version,
+            owner=user["id"] if new else catalog[name][0]["owner"],
+            description="" if new else catalog[name][0]["description"],
             task=task,
             labels=classes,
             precision="FP32",
@@ -131,7 +155,14 @@ async def upload(file, name, user, labels, task, new):
             sample=None,
             trusted=False,
         )
-        save_version(m, new)
+        try:
+            path.write_bytes(data)
+            save_version(m, new)
+        except Exception:
+            path.unlink(missing_ok=True)
+            with db.begin() as conn:
+                transition(conn, name, version, user["id"], "Failed")
+            raise
         for old in catalog.setdefault(name, []):
             old["active"] = False
         catalog[name].append(m)
@@ -190,10 +221,40 @@ async def validate(name: str, user=Depends(admin)):
         raise Failure(422, "Validation failed") from exc
 
 
+async def warm(engine, m, actor):
+    def load_session():
+        with engine.sessions.acquire(m, engine.config.memory_mb * MIB):
+            pass
+
+    with db.begin() as conn:
+        transition(conn, m["id"], m["version"], actor, "Loading")
+    try:
+        await asyncio.to_thread(load_session)
+    except Exception as exc:
+        with db.begin() as conn:
+            transition(conn, m["id"], m["version"], actor, "Failed")
+        raise Failure(503, "Cannot warm model with current resources") from exc
+    with db.begin() as conn:
+        transition(conn, m["id"], m["version"], actor, "Ready")
+
+
+@router.post("/models/{name}/warm")
+async def preload(name: str, req: Request, user=Depends(admin)):
+    async with lock:
+        m = find(name, user, serving=True)
+        await warm(req.app.state.engine, m, user["id"])
+        return public(m)
+
+
 async def switch(name, version, user, active):
     async with lock:
         m = find(name, user, version)
         with db.begin() as conn:
+            for old in catalog[name]:
+                if old["active"] and (not active or old is not m):
+                    transition(conn, name, old["version"], user["id"], "Inactive")
+            if active:
+                transition(conn, name, m["version"], user["id"], "Active")
             conn.execute(versions.update().where(versions.c.model == name).values(active=False))
             if active:
                 conn.execute(
@@ -227,7 +288,18 @@ async def remove(name: str, user=Depends(admin)):
         if find(name, user)["owner"] == "system":
             raise Failure(409, "Deactivate bundled models instead")
         with db.begin() as conn:
+            for m in catalog[name]:
+                transition(conn, name, m["version"], user["id"], "Deleted")
+            scoped = select(prediction_keys.c.key).where(prediction_keys.c.model == name)
+            revoked = (
+                conn.execute(keys.delete().where(keys.c.id.in_(scoped)).returning(keys.c.hash))
+                .scalars()
+                .all()
+            )
+            conn.execute(prediction_keys.delete().where(prediction_keys.c.model == name))
             conn.execute(delete(versions).where(versions.c.model == name))
             conn.execute(delete(models).where(models.c.id == name))
+        for digest in revoked:
+            tokens.pop(digest, None)
         retired.extend(Path(m["path"]) for m in catalog.pop(name))
         return {"deleted": True}

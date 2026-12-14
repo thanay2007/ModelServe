@@ -1,0 +1,359 @@
+{
+  "hardware": {
+    "cpu": "AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD",
+    "logical": 16,
+    "physical": 8,
+    "memory": 16415322112,
+    "provider": "CUDA",
+    "threads": 1,
+    "runtime": "1.23.2",
+    "platform": "Windows",
+    "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "device": 0,
+    "gpu_memory": 6442450944,
+    "driver": "621.47"
+  },
+  "predictor": false,
+  "results": [
+    {
+      "trial": 0,
+      "name": "cpu",
+      "settings": {
+        "policy": "adaptive",
+        "batch": 8,
+        "delay_ms": 4,
+        "capacity": 256,
+        "quota": 96,
+        "budget_ms": 150,
+        "memory_mb": 1024,
+        "workers": 2,
+        "placement": "cpu",
+        "gpu_slots": 1,
+        "cache_ttl": 30,
+        "cache_entries": 128,
+        "fairness_streak": 3,
+        "overload": "best_effort",
+        "deadline_aware": true,
+        "use_predictor": true
+      },
+      "scenario": {
+        "model": "digit-cnn",
+        "policies": [
+          "adaptive"
+        ],
+        "rate": 240,
+        "duration": 1,
+        "repetitions": 2,
+        "budget_ms": 30,
+        "pattern": "bursts",
+        "concurrency": 128,
+        "seed": 42,
+        "trace": null,
+        "dataset": "sample",
+        "preference": "explicit",
+        "minimum_quality": null
+      },
+      "results": [
+        {
+          "policy": "adaptive",
+          "repeat": 0,
+          "offered": 240,
+          "elapsed": 1,
+          "success": 240,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 240
+          },
+          "providers": {
+            "CPU": 240
+          },
+          "throughput": 240.0,
+          "goodput": 240.0,
+          "violations": 0,
+          "rejected": 0,
+          "timeouts": 0,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 2.1986499998547515,
+          "p95": 15.675539999938332,
+          "p99": 22.334769999943056,
+          "miss_rate": 0.0,
+          "issue_lag_p95": 17.86904333350168,
+          "mean_queue_ms": 2.3123841666953617,
+          "max_queue": 10,
+          "mean_cpu": 26.300000000000004,
+          "peak_rss": 727605248,
+          "mean_scheduling_ms": 0.08595083333678606,
+          "prediction_mae_ms": 0.9524016503635522,
+          "batches": {
+            "8": 216,
+            "1": 18,
+            "3": 6
+          }
+        },
+        {
+          "policy": "adaptive",
+          "repeat": 1,
+          "offered": 240,
+          "elapsed": 1,
+          "success": 239,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 239
+          },
+          "providers": {
+            "CPU": 239
+          },
+          "throughput": 239.0,
+          "goodput": 235.0,
+          "violations": 4,
+          "rejected": 0,
+          "timeouts": 1,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 2.533100000164268,
+          "p95": 24.30769999991753,
+          "p99": 30.463502000020526,
+          "miss_rate": 0.02083333333333337,
+          "issue_lag_p95": 19.881083333082866,
+          "mean_queue_ms": 2.2146589958138674,
+          "max_queue": 13,
+          "mean_cpu": 44.64666666666667,
+          "peak_rss": 728903680,
+          "mean_scheduling_ms": 0.14536652724357177,
+          "prediction_mae_ms": 1.2948326998532147,
+          "batches": {
+            "8": 224,
+            "1": 9,
+            "6": 6
+          }
+        }
+      ],
+      "current": "adaptive"
+    },
+    {
+      "trial": 1,
+      "name": "preferred",
+      "settings": {
+        "policy": "adaptive",
+        "batch": 8,
+        "delay_ms": 4,
+        "capacity": 256,
+        "quota": 96,
+        "budget_ms": 150,
+        "memory_mb": 1024,
+        "workers": 2,
+        "placement": "preferred",
+        "gpu_slots": 1,
+        "cache_ttl": 30,
+        "cache_entries": 128,
+        "fairness_streak": 3,
+        "overload": "best_effort",
+        "deadline_aware": true,
+        "use_predictor": true
+      },
+      "scenario": {
+        "model": "digit-cnn",
+        "policies": [
+          "adaptive"
+        ],
+        "rate": 240,
+        "duration": 1,
+        "repetitions": 2,
+        "budget_ms": 30,
+        "pattern": "bursts",
+        "concurrency": 128,
+        "seed": 42,
+        "trace": null,
+        "dataset": "sample",
+        "preference": "explicit",
+        "minimum_quality": null
+      },
+      "results": [
+        {
+          "policy": "adaptive",
+          "repeat": 0,
+          "offered": 240,
+          "elapsed": 1.0004640000001928,
+          "success": 240,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 240
+          },
+          "providers": {
+            "CUDA": 240
+          },
+          "throughput": 239.88869164702953,
+          "goodput": 239.88869164702953,
+          "violations": 0,
+          "rejected": 0,
+          "timeouts": 0,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 9.666399999787245,
+          "p95": 21.30144000032032,
+          "p99": 24.77659399999538,
+          "miss_rate": 0.0,
+          "issue_lag_p95": 24.059148333111125,
+          "mean_queue_ms": 9.236004166660905,
+          "max_queue": 14,
+          "mean_cpu": 41.14666666666667,
+          "peak_rss": 735739904,
+          "mean_scheduling_ms": 0.10436000000216457,
+          "prediction_mae_ms": 0.44004263743954464,
+          "batches": {
+            "1": 240
+          }
+        },
+        {
+          "policy": "adaptive",
+          "repeat": 1,
+          "offered": 240,
+          "elapsed": 1.0006214,
+          "success": 240,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 240
+          },
+          "providers": {
+            "CUDA": 240
+          },
+          "throughput": 239.85095661555908,
+          "goodput": 239.85095661555908,
+          "violations": 0,
+          "rejected": 0,
+          "timeouts": 0,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 9.360999999898922,
+          "p95": 21.006685000247668,
+          "p99": 23.219236999861998,
+          "miss_rate": 0.0,
+          "issue_lag_p95": 26.170241666988353,
+          "mean_queue_ms": 9.13778750000347,
+          "max_queue": 14,
+          "mean_cpu": 22.026666666666674,
+          "peak_rss": 736002048,
+          "mean_scheduling_ms": 0.09838166665379806,
+          "prediction_mae_ms": 0.39418760346632925,
+          "batches": {
+            "1": 240
+          }
+        }
+      ],
+      "current": "adaptive"
+    },
+    {
+      "trial": 2,
+      "name": "auto",
+      "settings": {
+        "policy": "adaptive",
+        "batch": 8,
+        "delay_ms": 4,
+        "capacity": 256,
+        "quota": 96,
+        "budget_ms": 150,
+        "memory_mb": 1024,
+        "workers": 2,
+        "placement": "auto",
+        "gpu_slots": 1,
+        "cache_ttl": 30,
+        "cache_entries": 128,
+        "fairness_streak": 3,
+        "overload": "best_effort",
+        "deadline_aware": true,
+        "use_predictor": true
+      },
+      "scenario": {
+        "model": "digit-cnn",
+        "policies": [
+          "adaptive"
+        ],
+        "rate": 240,
+        "duration": 1,
+        "repetitions": 2,
+        "budget_ms": 30,
+        "pattern": "bursts",
+        "concurrency": 128,
+        "seed": 42,
+        "trace": null,
+        "dataset": "sample",
+        "preference": "explicit",
+        "minimum_quality": null
+      },
+      "results": [
+        {
+          "policy": "adaptive",
+          "repeat": 0,
+          "offered": 240,
+          "elapsed": 1,
+          "success": 240,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 240
+          },
+          "providers": {
+            "CPU": 240
+          },
+          "throughput": 240.0,
+          "goodput": 240.0,
+          "violations": 0,
+          "rejected": 0,
+          "timeouts": 0,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 2.5739999998677376,
+          "p95": 5.011514999773678,
+          "p99": 6.309549000188781,
+          "miss_rate": 0.0,
+          "issue_lag_p95": 18.497963332941485,
+          "mean_queue_ms": 1.0645704166771945,
+          "max_queue": 7,
+          "mean_cpu": 23.29333333333334,
+          "peak_rss": 732139520,
+          "mean_scheduling_ms": 0.12721999999788144,
+          "prediction_mae_ms": 0.7056876657355161,
+          "batches": {
+            "8": 240
+          }
+        },
+        {
+          "policy": "adaptive",
+          "repeat": 1,
+          "offered": 240,
+          "elapsed": 1,
+          "success": 240,
+          "accuracy": null,
+          "variants": {
+            "digit-cnn": 240
+          },
+          "providers": {
+            "CPU": 240
+          },
+          "throughput": 240.0,
+          "goodput": 240.0,
+          "violations": 0,
+          "rejected": 0,
+          "timeouts": 0,
+          "dropped": 0,
+          "errors": 0,
+          "p50": 2.2912500000984437,
+          "p95": 4.694460000337131,
+          "p99": 5.508044999824047,
+          "miss_rate": 0.0,
+          "issue_lag_p95": 17.82521000021461,
+          "mean_queue_ms": 0.8946420833164362,
+          "max_queue": 7,
+          "mean_cpu": 20.74666666666667,
+          "peak_rss": 732160000,
+          "mean_scheduling_ms": 0.10283333334276297,
+          "prediction_mae_ms": 0.7112535270097242,
+          "batches": {
+            "8": 240
+          }
+        }
+      ],
+      "current": "adaptive"
+    }
+  ]
+}
